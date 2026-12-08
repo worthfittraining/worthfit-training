@@ -60,6 +60,7 @@ export default function BarcodePage() {
   const [qty, setQty] = useState(100)
   const [unit, setUnit] = useState('g')
   const [mealSlot, setMealSlot] = useState('lunch')
+  const [logDate, setLogDate] = useState(localDateString())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [scannedCode, setScannedCode] = useState<string>('')
@@ -294,7 +295,7 @@ export default function BarcodePage() {
           ...macros,
           meal_slot: mealSlot,
           notes: `${qty} ${unit}${food.brand ? ` · ${food.brand}` : ''}`,
-          date: localDateString(),
+          date: logDate,
         }),
       })
       if (!res.ok) throw new Error('Failed to save')
@@ -635,6 +636,16 @@ export default function BarcodePage() {
                   </p>
                 </div>
               ))}
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-medium text-gray-500 mb-2">Date</label>
+              <input
+                type="date"
+                value={logDate}
+                onChange={e => setLogDate(e.target.value)}
+                className="w-full border border-gray-200 rounded-xl px-3 py-2 text-gray-700 focus:outline-none focus:ring-2 focus:ring-green-400 text-gray-800"
+              />
             </div>
 
             <div className="mb-5">
