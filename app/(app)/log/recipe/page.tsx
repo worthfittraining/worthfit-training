@@ -37,6 +37,29 @@ type Ingredient = {
   isManual?: boolean
 }
 
+// Compact storage format for saved ingredient lists (keeps the Saved_Recipes field small)
+type PackedIngredient = [string, string, number, number, number, number, number, number, number, number, number, number, number, string, 0 | 1]
+
+function packIngredient(i: Ingredient): PackedIngredient {
+  const f = i.food
+  return [f.name, f.serving, f.calories, f.protein_g, f.carbs_g, f.fat_g, f.fiber_g,
+    f.cal_per_100g, f.protein_per_100g, f.carbs_per_100g, f.fat_per_100g, f.fiber_per_100g,
+    i.qty, i.unit, i.isManual ? 1 : 0]
+}
+
+function unpackIngredient(p: PackedIngredient): Ingredient {
+  return {
+    id: crypto.randomUUID(),
+    food: {
+      name: p[0], serving: p[1], calories: p[2], protein_g: p[3], carbs_g: p[4], fat_g: p[5], fiber_g: p[6],
+      cal_per_100g: p[7], protein_per_100g: p[8], carbs_per_100g: p[9], fat_per_100g: p[10], fiber_per_100g: p[11],
+    },
+    qty: p[12],
+    unit: p[13],
+    isManual: p[14] === 1,
+  }
+}
+
 function calcIngredientMacros(food: SearchResult, qty: number, unit: string) {
   if (!qty || qty <= 0) return { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0 }
   let grams = qty
@@ -75,6 +98,31 @@ export default function RecipePage() {
   const [servingsEaten, setServingsEaten] = useState('1')
   const [mealSlot, setMealSlot] = useState('lunch')
   const [saving, setSaving] = useState(false)
+  // When editing an existing saved recipe, this holds its original name
+  const [editName, setEditName] = useState<string | null>(null)
+  const [editLoading, setEditLoading] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+
+  // Load a saved recipe for editing when opened via /log/recipe?edit=NAME
+  const userEmail = user?.primaryEmailAddress?.emailAddress
+  useEffect(() => {
+    if (!userEmail || editName) return
+    const wanted = new URLSearchParams(window.location.search).get('edit')
+    if (!wanted) return
+    setEditLoading(true)
+    fetch(`/api/recipes?email=${encodeURIComponent(userEmail)}`)
+      .then(r => r.json())
+      .then(data => {
+        const rec = (data.recipes || []).find((r: { name: string }) => r.name.toLowerCase() === wanted.toLowerCase())
+        if (!rec) { setEditError('Could not find that recipe.'); return }
+        setEditName(rec.name)
+        setRecipeName(rec.name)
+        setTotalServings(String(rec.servings || 1))
+        if (Array.isArray(rec.ingredients)) setIngredients(rec.ingredients.map(unpackIngredient))
+      })
+      .catch(() => setEditError('Could not load that recipe.'))
+      .finally(() => setEditLoading(false))
+  }, [userEmail, editName])
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('')
@@ -303,12 +351,13 @@ export default function RecipePage() {
 
       const email = user.primaryEmailAddress.emailAddress
 
-      // Save recipe for future search
-      await fetch('/api/recipes', {
+      // Save recipe for future search (and keep the ingredient list so it can be edited later)
+      const saveRes = await fetch('/api/recipes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email,
+          original_name: editName || undefined,
           recipe: {
             name: recipeName,
             calories: perServing.calories,
@@ -318,9 +367,17 @@ export default function RecipePage() {
             fiber_g: perServing.fiber_g,
             servings: Number(totalServings),
             saved_at: new Date().toISOString(),
+            ingredients: ingredients.map(packIngredient),
           },
         }),
       })
+
+      if (editName) {
+        // Editing: just save the changes, don't add anything to the food log
+        if (saveRes.ok) { router.push('/recipes'); router.refresh() }
+        else alert('Failed to save changes. Please try again.')
+        return
+      }
 
       const res = await fetch('/api/log', {
         method: 'POST',
@@ -356,10 +413,18 @@ export default function RecipePage() {
 
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
-          <button onClick={() => { router.push('/log'); router.refresh() }} className="text-sm text-gray-500 hover:text-gray-700">← Back</button>
-          <h1 className="text-lg font-bold text-gray-800">🍳 Recipe Builder</h1>
+          <button onClick={() => { router.push(editName ? '/recipes' : '/log'); router.refresh() }} className="text-sm text-gray-500 hover:text-gray-700">← Back</button>
+          <h1 className="text-lg font-bold text-gray-800">{editName ? '✏️ Edit Recipe' : '🍳 Recipe Builder'}</h1>
           <div className="w-12" />
         </div>
+
+        {editLoading && <div className="text-center text-sm text-gray-500 mb-4">Loading recipe...</div>}
+        {editError && <div className="mb-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 text-center">{editError}</div>}
+        {editName && ingredients.length === 0 && !editLoading && (
+          <div className="mb-4 bg-orange-50 border border-orange-200 rounded-xl px-4 py-3 text-sm text-orange-700">
+            This recipe was saved before ingredient lists were stored. Re-add the ingredients below to update it.
+          </div>
+        )}
 
         {/* Recipe Name */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 mb-4">
@@ -584,6 +649,7 @@ export default function RecipePage() {
         )}
 
         {/* Meal slot */}
+        {!editName && (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 mb-6">
           <label className="text-sm font-medium text-gray-700 block mb-2">Meal</label>
           <select value={mealSlot} onChange={e => setMealSlot(e.target.value)}
@@ -591,10 +657,11 @@ export default function RecipePage() {
             {MEAL_SLOTS.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
           </select>
         </div>
+        )}
 
         <button onClick={handleSave} disabled={saving || !canSave}
           className="w-full bg-orange-500 hover:bg-orange-600 disabled:bg-gray-300 text-white font-semibold py-3.5 rounded-xl transition-colors text-sm">
-          {saving ? 'Saving...' : `Save to Log${loggedMacros.calories > 0 ? ` · ${loggedMacros.calories} cal` : ''}`}
+          {saving ? 'Saving...' : editName ? 'Save Changes' : `Save to Log${loggedMacros.calories > 0 ? ` · ${loggedMacros.calories} cal` : ''}`}
         </button>
       </div>
     </div>

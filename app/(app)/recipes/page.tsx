@@ -10,8 +10,10 @@ type SavedRecipe = {
   protein_g: number
   carbs_g: number
   fat_g: number
+  fiber_g?: number
   servings: number
   saved_at: string
+  ingredients?: unknown[]
 }
 
 const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner', 'snack', 'dessert']
@@ -37,6 +39,10 @@ export default function RecipesPage() {
   const [fetchError, setFetchError] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  // Quick-edit form for older recipes that have no stored ingredient list
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState({ name: '', servings: '', calories: '', protein_g: '', carbs_g: '', fat_g: '', fiber_g: '' })
+  const [savingEdit, setSavingEdit] = useState(false)
 
   const fetchRecipes = useCallback(async () => {
     if (!email) return
@@ -134,6 +140,52 @@ export default function RecipesPage() {
       if (expanded === name) setExpanded(null)
     } finally {
       setDeleting(null)
+    }
+  }
+
+  function startEdit(r: SavedRecipe) {
+    setEditing(r.name)
+    setEditForm({
+      name: r.name,
+      servings: String(r.servings),
+      calories: String(r.calories),
+      protein_g: String(r.protein_g),
+      carbs_g: String(r.carbs_g),
+      fat_g: String(r.fat_g),
+      fiber_g: String(r.fiber_g ?? 0),
+    })
+  }
+
+  async function saveEdit(original: SavedRecipe) {
+    if (!email || !editForm.name.trim()) return
+    const updated: SavedRecipe = {
+      ...original,
+      name: editForm.name.trim(),
+      servings: Math.max(Number(editForm.servings) || 1, 0.1),
+      calories: Number(editForm.calories) || 0,
+      protein_g: Number(editForm.protein_g) || 0,
+      carbs_g: Number(editForm.carbs_g) || 0,
+      fat_g: Number(editForm.fat_g) || 0,
+      fiber_g: Number(editForm.fiber_g) || 0,
+    }
+    setSavingEdit(true)
+    try {
+      const res = await fetch('/api/recipes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, recipe: updated, original_name: original.name }),
+      })
+      if (!res.ok) throw new Error('save failed')
+      setRecipes(prev => prev
+        .map(r => r.name === original.name ? updated : r)
+        .filter(r => r === updated || r.name.toLowerCase() !== updated.name.toLowerCase()))
+      setExpanded(updated.name)
+      setEditing(null)
+    } catch {
+      setLogError('Failed to save changes — please try again.')
+      setTimeout(() => setLogError(null), 4000)
+    } finally {
+      setSavingEdit(false)
     }
   }
 
@@ -292,6 +344,70 @@ export default function RecipesPage() {
                       >
                         {isLogging ? 'Logging...' : didLog ? '✅ Logged!' : `Log to ${getMealSlot(recipe.name).charAt(0).toUpperCase() + getMealSlot(recipe.name).slice(1)}`}
                       </button>
+
+                      {/* Edit */}
+                      {recipe.ingredients && recipe.ingredients.length > 0 ? (
+                        <a
+                          href={`/log/recipe?edit=${encodeURIComponent(recipe.name)}`}
+                          className="block w-full text-center border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm font-medium py-2 rounded-xl transition"
+                        >
+                          ✏️ Edit recipe &amp; ingredients
+                        </a>
+                      ) : editing === recipe.name ? (
+                        <div className="border border-gray-200 rounded-xl p-3 space-y-3">
+                          <div>
+                            <label className="text-xs text-gray-500 block mb-1">Name</label>
+                            <input
+                              value={editForm.name}
+                              onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 text-gray-800"
+                            />
+                          </div>
+                          <p className="text-xs text-gray-500">Values are per serving.</p>
+                          <div className="grid grid-cols-2 gap-3">
+                            {([
+                              ['servings', 'Servings total'],
+                              ['calories', 'Calories'],
+                              ['protein_g', 'Protein (g)'],
+                              ['carbs_g', 'Carbs (g)'],
+                              ['fat_g', 'Fat (g)'],
+                              ['fiber_g', 'Fiber (g)'],
+                            ] as const).map(([k, label]) => (
+                              <div key={k}>
+                                <label className="text-xs text-gray-500 block mb-1">{label}</label>
+                                <input
+                                  type="number" inputMode="decimal" min="0" step="any"
+                                  value={editForm[k]}
+                                  onChange={e => setEditForm(f => ({ ...f, [k]: e.target.value }))}
+                                  className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 text-gray-800"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => setEditing(null)}
+                              className="flex-1 border border-gray-200 text-gray-500 text-sm py-2 rounded-xl hover:bg-gray-50 transition"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              onClick={() => saveEdit(recipe)}
+                              disabled={savingEdit || !editForm.name.trim()}
+                              className="flex-1 bg-orange-500 hover:bg-orange-600 text-white text-sm py-2 rounded-xl font-semibold transition disabled:opacity-50"
+                            >
+                              {savingEdit ? 'Saving...' : 'Save changes'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => startEdit(recipe)}
+                          className="w-full border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm font-medium py-2 rounded-xl transition"
+                        >
+                          ✏️ Edit recipe
+                        </button>
+                      )}
 
                       {/* Delete */}
                       {!isConfirmingDelete ? (

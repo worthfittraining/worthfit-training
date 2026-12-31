@@ -10,6 +10,8 @@ type SavedRecipe = {
   fiber_g?: number
   servings: number
   saved_at: string
+  // Compact ingredient list (only present for recipes saved after editing was added)
+  ingredients?: unknown[]
 }
 
 export async function GET(req: NextRequest) {
@@ -56,7 +58,7 @@ export async function DELETE(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { email, recipe } = body as { email: string; recipe: SavedRecipe }
+  const { email, recipe, original_name } = body as { email: string; recipe: SavedRecipe; original_name?: string }
   if (!email || !recipe) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
 
   try {
@@ -68,12 +70,26 @@ export async function POST(req: NextRequest) {
       try { recipes = JSON.parse(String(client.fields.Saved_Recipes)) } catch { recipes = [] }
     }
 
-    // Replace if same name exists, otherwise add
-    const idx = recipes.findIndex(r => r.name.toLowerCase() === recipe.name.toLowerCase())
-    if (idx >= 0) recipes[idx] = recipe
-    else recipes.unshift(recipe)
+    if (original_name) {
+      // Editing an existing recipe (possibly renamed): replace it in place
+      const origIdx = recipes.findIndex(r => r.name.toLowerCase() === original_name.toLowerCase())
+      if (origIdx >= 0) recipes[origIdx] = recipe
+      else recipes.unshift(recipe)
+      // If renamed onto another existing recipe's name, drop the other one
+      recipes = recipes.filter(r => r === recipe || r.name.toLowerCase() !== recipe.name.toLowerCase())
+    } else {
+      // Replace if same name exists, otherwise add
+      const idx = recipes.findIndex(r => r.name.toLowerCase() === recipe.name.toLowerCase())
+      if (idx >= 0) recipes[idx] = recipe
+      else recipes.unshift(recipe)
+    }
 
-    await updateClient(client.id, { Saved_Recipes: JSON.stringify(recipes) })
+    const serialized = JSON.stringify(recipes)
+    // Airtable long-text fields cap at 100,000 characters
+    if (serialized.length > 95000) {
+      return NextResponse.json({ error: 'Recipe storage is full — remove an old recipe first.' }, { status: 413 })
+    }
+    await updateClient(client.id, { Saved_Recipes: serialized })
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 })
