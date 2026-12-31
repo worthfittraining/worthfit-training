@@ -495,8 +495,8 @@ export default function RecipePage() {
                     </div>
                     <div className="flex gap-2 mb-2">
                       <input
-                        type="number" min="0.1" step="0.1"
-                        value={ing.qty}
+                        type="number" inputMode="decimal" min="0.1" step="0.1"
+                        defaultValue={ing.qty}
                         onChange={e => updateIngredient(ing.id, 'qty', parseFloat(e.target.value) || 0)}
                         className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 text-gray-800"
                       />
