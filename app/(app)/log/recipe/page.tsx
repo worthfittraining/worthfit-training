@@ -252,7 +252,7 @@ export default function RecipePage() {
   }
 
   // Total macros for the whole recipe
-  const recipeTotals = ingredients.reduce((acc, ing) => {
+  const rawTotals = ingredients.reduce((acc, ing) => {
     const m = calcIngredientMacros(ing.food, ing.qty, ing.unit)
     return {
       calories: acc.calories + m.calories,
@@ -262,6 +262,14 @@ export default function RecipePage() {
       fiber_g: acc.fiber_g + m.fiber_g,
     }
   }, { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0 })
+  // Round to avoid floating-point noise like 48.09999999 in the UI
+  const recipeTotals = {
+    calories: Math.round(rawTotals.calories),
+    protein_g: Math.round(rawTotals.protein_g * 10) / 10,
+    carbs_g: Math.round(rawTotals.carbs_g * 10) / 10,
+    fat_g: Math.round(rawTotals.fat_g * 10) / 10,
+    fiber_g: Math.round(rawTotals.fiber_g * 10) / 10,
+  }
 
   const servings = Math.max(Number(totalServings) || 1, 0.1)
   const eaten = Math.max(Number(servingsEaten) || 1, 0.1)
